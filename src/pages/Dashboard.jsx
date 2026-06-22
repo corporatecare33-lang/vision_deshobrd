@@ -85,8 +85,11 @@ import {
   Store,
   Upload
 } from "lucide-react";
-import { adminLogout, getApiProducts, createApiProduct, deleteApiProduct } from "../services/productsApi";
 import {
+  getProducts,
+  createProduct,
+  updateProduct,
+  deleteProduct,
   getDashboardStats,
   getSalesReport,
   getOrders,
@@ -94,6 +97,7 @@ import {
   getUsers,
   updateUserStatus,
   updateUser,
+  registerUser,
   getFraudCheckData,
   resolveFraudOrder,
   getPages,
@@ -101,22 +105,42 @@ import {
   updatePage,
   updatePageStatus,
   deletePage,
-  getFallbackStats,
-  getFallbackSalesReport
-} from "../services/dashboardApi";
-import CouponManager from "../components/CouponManager";
-import SiteSettings from "../components/SiteSettings";
-import {
-  getStockProducts,
-  updateProductStock,
-  getStockTransactions,
-  getStockAlerts,
   getCategories,
   createCategory,
   updateCategory,
   deleteCategory,
-  updateCategorySubcategories
-} from "../services/stockApi";
+  getStockProducts,
+  updateProductStock,
+  getStockTransactions,
+  getStockAlerts,
+  getBanners,
+  createBanner,
+  updateBanner,
+  deleteBanner,
+  getFlashSales,
+  createFlashSale,
+  updateFlashSale,
+  deleteFlashSale,
+  getBlogs,
+  createBlog,
+  updateBlog,
+  deleteBlog,
+  getReviews,
+  updateReview,
+  deleteReview,
+  getSetting,
+  saveSetting,
+  saveSettingWithFile,
+  logout as apiLogout,
+  getCoupons,
+  createCoupon,
+  updateCoupon,
+  deleteCoupon
+} from "../services/api";
+import CouponManager from "../components/CouponManager";
+import SiteSettings from "../components/SiteSettings";
+import BannerManager from "../components/BannerManager";
+import FlashSaleManager from "../components/FlashSaleManager";
 
 // ============================================================
 // Helper Components
@@ -181,9 +205,11 @@ const StockBadge = ({ stock, threshold }) => {
   return <StatusBadge status="instock" />;
 };
 
-const Dashboard = () => {
+  const Dashboard = () => {
   const navigate = useNavigate();
-  const [activeNav, setActiveNav] = useState("dashboard");
+  const [activeNav, setActiveNav] = useState(() => {
+    return localStorage.getItem("dashboardActiveNav") || "dashboard";
+  });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [stats, setStats] = useState(null);
   const [salesReport, setSalesReport] = useState(null);
@@ -227,8 +253,8 @@ const Dashboard = () => {
   const loadDashboardData = useCallback(async () => {
     setIsLoading(true);
     const [statsData, salesData] = await Promise.all([getDashboardStats(), getSalesReport()]);
-    setStats(statsData || getFallbackStats());
-    setSalesReport(salesData || getFallbackSalesReport());
+    if (statsData) setStats(statsData);
+    if (salesData) setSalesReport(salesData);
     setIsLoading(false);
   }, []);
 
@@ -251,7 +277,7 @@ const Dashboard = () => {
   const loadUsers = useCallback(async () => { const data = await getUsers(); if (data) setUsers(data); }, []);
   const loadFraudData = useCallback(async () => { const data = await getFraudCheckData(); if (data) setFraudData(data); }, []);
   const loadPages = useCallback(async () => { const data = await getPages(); if (data) setPages(data); }, []);
-  const loadProducts = useCallback(async () => { const data = await getApiProducts(); if (data) setProducts(data); }, []);
+  const loadProducts = useCallback(async () => { const data = await getProducts(); if (data) setProducts(data); }, []);
 
   const loadStockProducts = useCallback(async () => {
     const params = {};
@@ -271,12 +297,15 @@ const Dashboard = () => {
   }, []);
 
   useEffect(() => {
+    localStorage.setItem("dashboardActiveNav", activeNav);
     if (activeNav === "dashboard") loadDashboardData();
     if (activeNav === "orders") loadOrders();
     if (activeNav === "users") loadUsers();
     if (activeNav === "fraud-check") loadFraudData();
     if (activeNav === "page-management") loadPages();
     if (activeNav === "products") { loadProducts(); loadCategories(); }
+    if (activeNav === "price-edit") { loadProducts(); loadCategories(); }
+    if (activeNav === "marketing") { loadProducts(); loadDashboardData(); }
     if (activeNav === "stock-management") { loadStockProducts(); loadStockTransactions(); loadStockAlerts(); loadCategories(); }
     if (activeNav === "category-management") { loadCategories(); }
   }, [activeNav, loadDashboardData, loadOrders, loadUsers, loadFraudData, loadPages, loadProducts, loadStockProducts, loadStockTransactions, loadStockAlerts, loadCategories]);
@@ -294,7 +323,7 @@ const Dashboard = () => {
   };
 
   const handleDeletePage = async (id) => { if (window.confirm("পেজটি মুছবেন?")) { await deletePage(id); loadPages(); } };
-  const handleDeleteProduct = async (id) => { if (window.confirm("পণ্যটি মুছবেন?")) { await deleteApiProduct(id); loadProducts(); } };
+  const handleDeleteProduct = async (id) => { if (window.confirm("পণ্যটি মুছবেন?")) { await deleteProduct(id); loadProducts(); } };
   const handleSaveProduct = async () => { setShowAddProduct(false); setEditProduct(null); loadProducts(); };
 
   const handleStockAdjust = async () => {
@@ -311,7 +340,34 @@ const Dashboard = () => {
   };
 
   const handleDeleteCategory = async (id) => { if (window.confirm("ক্যাটাগরিটি মুছবেন?")) { await deleteCategory(id); loadCategories(); } };
-  const handleLogout = () => { adminLogout(); navigate("/login"); };
+  const handleLogout = () => { apiLogout(); navigate("/login"); };
+
+  const formatTk = (value) => `৳${Number(value || 0).toLocaleString()}`;
+  const dashboardCards = [
+    { bg: "bg-gradient-to-br from-blue-50 to-blue-100", iconBg: "bg-blue-500", icon: ShoppingCart, value: stats?.totalOrders || 0, label: "মোট অর্ডার", valueColor: "text-blue-900" },
+    { bg: "bg-gradient-to-br from-green-50 to-green-100", iconBg: "bg-green-500", icon: DollarSign, value: formatTk(stats?.totalSales), label: "মোট বিক্রয়", valueColor: "text-green-900" },
+    { bg: "bg-gradient-to-br from-purple-50 to-purple-100", iconBg: "bg-purple-500", icon: Users, value: stats?.totalCustomers || 0, label: "মোট গ্রাহক", valueColor: "text-purple-900" },
+    { bg: "bg-gradient-to-br from-orange-50 to-orange-100", iconBg: "bg-orange-500", icon: Package, value: stats?.totalProducts || 0, label: "মোট পণ্য", valueColor: "text-orange-900" },
+  ];
+  const salesBars = salesReport?.monthly?.length ? salesReport.monthly : [];
+  const maxSales = Math.max(...salesBars.map((item) => Number(item.sales || 0)), 1);
+  const inventoryAlerts = stats?.inventoryAlerts || [];
+  const topSellingProducts = stats?.topSellingProducts || [];
+  const recentDashboardOrders = stats?.recentOrders || [];
+
+  const handleInlinePriceChange = (id, key, value) => {
+    setProducts((items) => items.map((item) => item.id === id ? { ...item, [key]: value } : item));
+  };
+
+  const handleSaveInlinePrice = async (product) => {
+    const fd = new FormData();
+    Object.entries(product).forEach(([key, value]) => {
+      if (["imageFile", "_id", "__v", "createdAt", "updatedAt"].includes(key)) return;
+      fd.append(key, Array.isArray(value) ? value.join(",") : value ?? "");
+    });
+    await updateProduct(product.id, fd);
+    await loadProducts();
+  };
 
   const sidebarGroups = [
     {
@@ -451,12 +507,7 @@ const Dashboard = () => {
 
               {/* Top Stats Cards */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {[
-                  { bg: "bg-gradient-to-br from-blue-50 to-blue-100", iconBg: "bg-blue-500", icon: ShoppingCart, value: 321, label: "মোট অর্ডার", valueColor: "text-blue-900" },
-                  { bg: "bg-gradient-to-br from-green-50 to-green-100", iconBg: "bg-green-500", icon: DollarSign, value: "৳234,490", label: "মোট বিক্রয়", valueColor: "text-green-900" },
-                  { bg: "bg-gradient-to-br from-purple-50 to-purple-100", iconBg: "bg-purple-500", icon: Users, value: 319, label: "মোট গ্রাহক", valueColor: "text-purple-900" },
-                  { bg: "bg-gradient-to-br from-orange-50 to-orange-100", iconBg: "bg-orange-500", icon: Package, value: 61, label: "মোট পণ্য", valueColor: "text-orange-900" },
-                ].map((card, i) => (
+                {dashboardCards.map((card, i) => (
                   <div key={i} className={`${card.bg} rounded-xl p-5 border border-white/50 shadow-sm`}>
                     <div className="flex items-center justify-between mb-3">
                       <div className={`${card.iconBg} rounded-lg w-12 h-12 flex items-center justify-center text-white shadow-md`}>
@@ -497,21 +548,8 @@ const Dashboard = () => {
                     <h3 className="text-sm font-semibold text-gray-800">বিক্রয় অ্যানালিটিক্স</h3>
                   </div>
                   <div className="h-48 flex items-end justify-between gap-2 px-4">
-                    {[
-                      { month: "জানুয়ারি", sales: 12000 },
-                      { month: "ফেব্রুয়ারি", sales: 15000 },
-                      { month: "মার্চ", sales: 18000 },
-                      { month: "এপ্রিল", sales: 22000 },
-                      { month: "মে", sales: 28000 },
-                      { month: "জুন", sales: 35000 },
-                      { month: "জুলাই", sales: 42000 },
-                      { month: "আগস্ট", sales: 55000 },
-                      { month: "সেপ্টেম্বর", sales: 68000 },
-                      { month: "অক্টোবর", sales: 85000 },
-                      { month: "নভেম্বর", sales: 110000 },
-                      { month: "ডিসেম্বর", sales: 150000 },
-                    ].map((data, i) => {
-                      const height = (data.sales / 150000) * 100;
+                    {salesBars.map((data, i) => {
+                      const height = (Number(data.sales || 0) / maxSales) * 100;
                       return (
                         <div key={i} className="flex flex-col items-center flex-1">
                           <div 
@@ -1106,10 +1144,25 @@ const Dashboard = () => {
                 </div>
                 <button className="flex items-center gap-2 bg-gradient-to-r from-vision-blue to-vision-cyan text-white px-5 py-2.5 rounded-xl text-xs font-bold hover:shadow-lg transition-all"><RefreshCcw className="w-4 h-4" /> রিফ্রেশ</button>
               </div>
-              <div className="bg-white rounded-2xl border border-gray-100 p-8 flex flex-col items-center justify-center text-center">
-                <IndianRupee className="w-16 h-16 text-gray-200 mb-4" />
-                <h4 className="text-lg font-bold text-gray-900 mb-2">প্রাইস এডিট টুল</h4>
-                <p className="text-sm text-gray-500 max-w-md">এখানে আপনি প্রতিটি পণ্যের মূল্য আলাদাভাবে অথবা বাল্ক আপডেট করতে পারবেন।</p>
+              <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50 text-xs text-gray-500">
+                    <tr><th className="px-4 py-3 text-left">পণ্য</th><th className="px-4 py-3 text-left">ক্যাটাগরি</th><th className="px-4 py-3 text-left">বিক্রয় মূল্য</th><th className="px-4 py-3 text-left">মূল মূল্য</th><th className="px-4 py-3 text-left">স্টক</th><th className="px-4 py-3 text-right">অ্যাকশন</th></tr>
+                  </thead>
+                  <tbody>
+                    {products.map((product) => (
+                      <tr key={product.id} className="border-t border-gray-100">
+                        <td className="px-4 py-3 font-semibold text-gray-800">{product.name}<p className="text-[11px] text-gray-400">{product.model}</p></td>
+                        <td className="px-4 py-3 text-gray-500">{product.category}</td>
+                        <td className="px-4 py-3"><input type="number" value={product.price || ""} onChange={(e) => handleInlinePriceChange(product.id, "price", e.target.value)} className="w-28 rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-vision-blue" /></td>
+                        <td className="px-4 py-3"><input type="number" value={product.originalPrice || ""} onChange={(e) => handleInlinePriceChange(product.id, "originalPrice", e.target.value)} className="w-28 rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-vision-blue" /></td>
+                        <td className="px-4 py-3"><input type="number" value={product.stock ?? 0} onChange={(e) => handleInlinePriceChange(product.id, "stock", e.target.value)} className="w-24 rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-vision-blue" /></td>
+                        <td className="px-4 py-3 text-right"><button onClick={() => handleSaveInlinePrice(product)} className="px-4 py-2 rounded-lg bg-vision-blue text-white text-xs font-bold hover:bg-vision-cyan">সেভ</button></td>
+                      </tr>
+                    ))}
+                    {products.length === 0 && <tr><td colSpan="6" className="px-4 py-10 text-center text-gray-400">কোনো পণ্য নেই</td></tr>}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
@@ -1122,12 +1175,20 @@ const Dashboard = () => {
                   <h3 className="text-2xl font-extrabold text-gray-900">মার্কেটিং</h3>
                   <p className="text-sm text-gray-500 mt-1">মার্কেটিং ক্যাম্পেইন ও প্রমোশন ম্যানেজ করুন</p>
                 </div>
-                <button className="flex items-center gap-2 bg-gradient-to-r from-vision-blue to-vision-cyan text-white px-5 py-2.5 rounded-xl text-xs font-bold hover:shadow-lg transition-all"><Megaphone className="w-4 h-4" /> নতুন ক্যাম্পেইন</button>
+                <button onClick={() => setActiveNav("coupons")} className="flex items-center gap-2 bg-gradient-to-r from-vision-blue to-vision-cyan text-white px-5 py-2.5 rounded-xl text-xs font-bold hover:shadow-lg transition-all"><TicketPercent className="w-4 h-4" /> কুপন তৈরি করুন</button>
               </div>
-              <div className="bg-white rounded-2xl border border-gray-100 p-8 flex flex-col items-center justify-center text-center">
-                <Megaphone className="w-16 h-16 text-gray-200 mb-4" />
-                <h4 className="text-lg font-bold text-gray-900 mb-2">মার্কেটিং সেন্টার</h4>
-                <p className="text-sm text-gray-500 max-w-md">ইমেইল মার্কেটিং, SMS ক্যাম্পেইন, পুশ নোটিফিকেশন এবং আরও অনেক কিছু।</p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-white rounded-2xl border border-gray-100 p-5"><p className="text-xs text-gray-400">মোট বিক্রয়</p><h4 className="text-2xl font-black text-gray-900">{formatTk(stats?.totalSales)}</h4></div>
+                <div className="bg-white rounded-2xl border border-gray-100 p-5"><p className="text-xs text-gray-400">গ্রাহক</p><h4 className="text-2xl font-black text-gray-900">{stats?.totalCustomers || 0}</h4></div>
+                <div className="bg-white rounded-2xl border border-gray-100 p-5"><p className="text-xs text-gray-400">প্রমোশন পণ্য</p><h4 className="text-2xl font-black text-gray-900">{products.filter(p => p.featured || p.isBestSeller || p.isNewArrival).length}</h4></div>
+              </div>
+              <div className="bg-white rounded-2xl border border-gray-100 p-5">
+                <h4 className="font-bold text-gray-900 mb-4">ক্যাম্পেইন অ্যাকশন</h4>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  {[{label:"কুপন", nav:"coupons", icon:TicketPercent},{label:"ব্যানার", nav:"banners", icon:Image},{label:"ফ্ল্যাশ সেল", nav:"flash-sale", icon:Zap},{label:"প্রাইস এডিট", nav:"price-edit", icon:IndianRupee}].map((action) => (
+                    <button key={action.nav} onClick={() => setActiveNav(action.nav)} className="rounded-xl border border-gray-100 p-4 text-left hover:border-vision-blue/40 hover:bg-vision-blue/5 transition-all"><action.icon className="w-5 h-5 text-vision-blue mb-2" /><p className="text-sm font-bold text-gray-700">{action.label}</p></button>
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -1144,20 +1205,7 @@ const Dashboard = () => {
 
           {/* ============ FLASH SALE ============ */}
           {activeNav === "flash-sale" && (
-            <div className="space-y-6 animate-fadeIn">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-2xl font-extrabold text-gray-900">ফ্ল্যাশ সেল</h3>
-                  <p className="text-sm text-gray-500 mt-1">সীমিত সময়ের অফার ও ফ্ল্যাশ ডিল সেটআপ</p>
-                </div>
-                <button className="flex items-center gap-2 bg-gradient-to-r from-vision-blue to-vision-cyan text-white px-5 py-2.5 rounded-xl text-xs font-bold hover:shadow-lg transition-all"><Zap className="w-4 h-4" /> নতুন ফ্ল্যাশ সেল</button>
-              </div>
-              <div className="bg-white rounded-2xl border border-gray-100 p-8 flex flex-col items-center justify-center text-center">
-                <Zap className="w-16 h-16 text-gray-200 mb-4" />
-                <h4 className="text-lg font-bold text-gray-900 mb-2">কোনো সক্রিয় ফ্ল্যাশ সেল নেই</h4>
-                <p className="text-sm text-gray-500 max-w-md">নতুন ফ্ল্যাশ সেল তৈরি করে পণ্যে ডিসকাউন্ট অফার করুন।</p>
-              </div>
-            </div>
+            <FlashSaleManager />
           )}
 
           {/* ============ SHIPPING CHARGE ============ */}
@@ -1979,7 +2027,7 @@ const ProductForm = ({ product, categories, onSave, onCancel, isEdit }) => {
         fd.append("images", file);
       });
 
-      const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+      const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5002/api";
       const token = localStorage.getItem("token");
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
@@ -2129,7 +2177,7 @@ const CategoryForm = ({ category, onSave, onCancel, isEdit }) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+      const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5002/api";
       const token = localStorage.getItem("token");
       const headers = { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
 
@@ -2248,7 +2296,7 @@ const AddUserForm = ({ onSuccess }) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+      const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5002/api";
       const res = await fetch(`${API_URL}/admin/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2284,276 +2332,4 @@ const AddUserForm = ({ onSuccess }) => {
   );
 };
 
-// ============================================================
-// Banner Manager Component
-// ============================================================
-const BannerManager = () => {
-  const [banners, setBanners] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [editBanner, setEditBanner] = useState(null);
-  const [file, setFile] = useState(null);
-  const [preview, setPreview] = useState(null);
-
-  const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-  const getToken = () => localStorage.getItem("token");
-
-  const loadBanners = async () => {
-    try {
-      const token = getToken();
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch(`${API_URL}/banners/all`, { headers });
-      const data = await res.json();
-      if (Array.isArray(data)) setBanners(data);
-      else setBanners([]);
-    } catch (error) {
-      console.error("Failed to load banners:", error);
-      setBanners([]);
-    }
-    setLoading(false);
-  };
-
-  useEffect(() => { loadBanners(); }, []);
-
-  useEffect(() => {
-    if (!file) { setPreview(null); return; }
-    const objectUrl = URL.createObjectURL(file);
-    setPreview(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [file]);
-
-  const handleUpload = async () => {
-    if (!file) return;
-    setUploading(true);
-    try {
-      const fd = new FormData();
-      fd.append("image", file);
-      fd.append("title", editBanner?.title || "হিরো ব্যানার");
-      fd.append("alt", editBanner?.alt || "Vision banner");
-      fd.append("link", editBanner?.link || "");
-
-      const url = editBanner ? `${API_URL}/banners/${editBanner._id}` : `${API_URL}/banners`;
-      const method = editBanner ? "PUT" : "POST";
-
-      const res = await fetch(url, {
-        method,
-        headers: { Authorization: `Bearer ${getToken()}` },
-        body: fd,
-      });
-      if (!res.ok) throw new Error("Upload failed");
-      loadBanners();
-      setFile(null);
-      setPreview(null);
-      setEditBanner(null);
-      alert("✅ ব্যানার সফলভাবে আপলোড হয়েছে!");
-    } catch (error) {
-      alert("ব্যানার আপলোড করতে সমস্যা হয়েছে: " + error.message);
-    }
-    setUploading(false);
-  };
-
-  const handleToggle = async (banner) => {
-    try {
-      const res = await fetch(`${API_URL}/banners/${banner._id}`, {
-        method: "PUT",
-        headers: { 
-          Authorization: `Bearer ${getToken()}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ isActive: !banner.isActive }),
-      });
-      if (!res.ok) throw new Error("Toggle failed");
-      loadBanners();
-    } catch (error) {
-      alert("স্ট্যাটাস পরিবর্তন করতে সমস্যা হয়েছে: " + error.message);
-    }
-  };
-
-  const handleDelete = async (id) => {
-    if (!id) return;
-    if (!window.confirm("ব্যানারটি মুছবেন?")) return;
-    try {
-      const res = await fetch(`${API_URL}/banners/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      if (!res.ok) throw new Error("Delete failed");
-      loadBanners();
-      alert("✅ ব্যানার মুছে ফেলা হয়েছে!");
-    } catch (error) {
-      alert("ব্যানার মুছতে সমস্যা হয়েছে: " + error.message);
-    }
-  };
-
-  const handleReorder = async (banner, direction) => {
-    const idx = banners.findIndex(b => b._id === banner._id);
-    if (idx === -1) return;
-    const newBanners = [...banners];
-    const swapIdx = direction === "up" ? idx - 1 : idx + 1;
-    if (swapIdx < 0 || swapIdx >= newBanners.length) return;
-    [newBanners[idx], newBanners[swapIdx]] = [newBanners[swapIdx], newBanners[idx]];
-    
-    try {
-      // Update both banners' sortOrder
-      await Promise.all([
-        fetch(`${API_URL}/banners/${newBanners[idx]._id}`, {
-          method: "PUT",
-          headers: { Authorization: `Bearer ${getToken()}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ sortOrder: idx }),
-        }),
-        fetch(`${API_URL}/banners/${newBanners[swapIdx]._id}`, {
-          method: "PUT",
-          headers: { Authorization: `Bearer ${getToken()}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ sortOrder: swapIdx }),
-        }),
-      ]);
-      loadBanners();
-    } catch (error) {
-      alert("অর্ডার পরিবর্তন করতে সমস্যা হয়েছে");
-    }
-  };
-
-  if (loading) {
-    return <div className="flex items-center justify-center py-20"><div className="w-8 h-8 border-4 border-vision-blue/20 border-t-vision-blue rounded-full animate-spin" /></div>;
-  }
-
-  return (
-    <div className="space-y-6 animate-fadeIn">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h3 className="text-2xl font-extrabold text-gray-900">ব্যানার ম্যানেজমেন্ট</h3>
-          <p className="text-sm text-gray-500 mt-1">হোমপেজের হিরো ব্যানার আপলোড, পরিবর্তন ও মুছুন</p>
-        </div>
-      </div>
-
-      {/* All Banners List */}
-      <div className="bg-white rounded-2xl border border-gray-100 p-6">
-        <h4 className="text-sm font-bold text-gray-900 mb-4">সকল ব্যানার ({banners.length})</h4>
-        {banners.length > 0 ? (
-          <div className="space-y-3">
-            {banners.map((banner, idx) => (
-              <div key={banner._id} className="flex items-center gap-4 p-3 bg-gray-50 rounded-xl border border-gray-100">
-                <div className="flex flex-col gap-0.5">
-                  <button onClick={() => handleReorder(banner, "up")} disabled={idx === 0} className="p-0.5 text-gray-400 hover:text-vision-blue disabled:opacity-30 disabled:cursor-not-allowed">
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button onClick={() => handleReorder(banner, "down")} disabled={idx === banners.length - 1} className="p-0.5 text-gray-400 hover:text-vision-blue disabled:opacity-30 disabled:cursor-not-allowed">
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="w-20 h-14 rounded-xl overflow-hidden bg-gray-100 border border-gray-200 flex-shrink-0 shadow-sm">
-                  <img src={banner.image} alt={banner.alt} className="w-full h-full object-cover" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-bold text-gray-900 truncate">{banner.alt || "Vision banner"}</p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">{banner.title} - {new Date(banner.createdAt).toLocaleDateString("bn-BD")}</p>
-                </div>
-                <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <button 
-                    onClick={() => handleToggle(banner)}
-                    className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
-                      banner.isActive 
-                        ? "bg-green-100 text-green-700" 
-                        : "bg-gray-200 text-gray-500"
-                    }`}
-                  >
-                    {banner.isActive ? "সক্রিয়" : "নিষ্ক্রিয়"}
-                  </button>
-                  <button onClick={() => { setEditBanner(banner); setFile(null); setPreview(null); }} className="p-1.5 text-gray-400 hover:text-vision-blue hover:bg-vision-blue/5 rounded-lg transition-all">
-                    <Edit className="w-3.5 h-3.5" />
-                  </button>
-                  <button onClick={() => handleDelete(banner._id)} className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center py-6 text-center">
-            <Image className="w-12 h-12 text-gray-200 mb-2" />
-            <p className="text-sm text-gray-400">কোনো ব্যানার নেই</p>
-            <p className="text-[10px] text-gray-300 mt-1">নিচ থেকে একটি ছবি আপলোড করুন</p>
-          </div>
-        )}
-      </div>
-
-      {/* Upload / Edit Banner */}
-      <div className="bg-white rounded-2xl border border-gray-100 p-6">
-        <h4 className="text-sm font-bold text-gray-900 mb-3">
-          {editBanner ? "ব্যানার সম্পাদনা" : "নতুন ব্যানার আপলোড"}
-        </h4>
-        <div className="space-y-4">
-          <div className="border-2 border-dashed border-gray-200 rounded-xl p-5 text-center hover:border-vision-blue/40 transition-all relative">
-            {preview || editBanner?.image ? (
-              <div className="space-y-3">
-                <div className="w-32 h-20 mx-auto rounded-xl overflow-hidden border border-gray-200 shadow-sm">
-                  <img src={preview || editBanner?.image} alt="Preview" className="w-full h-full object-cover" />
-                </div>
-                {file && <p className="text-xs font-medium text-green-600">{file?.name}</p>}
-                {!editBanner && file && (
-                  <button onClick={() => { setFile(null); setPreview(null); }} className="text-[10px] text-red-500 hover:underline">বাদ দিন</button>
-                )}
-              </div>
-            ) : (
-              <div>
-                <Image className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                <p className="text-xs text-gray-500 mb-1">ছবি নির্বাচন করতে ক্লিক করুন</p>
-                <p className="text-[10px] text-gray-400">সর্বোচ্চ 5MB, JPG/PNG/WebP</p>
-                <input type="file" accept="image/*" onChange={(e) => setFile(e.target.files[0])} className="absolute inset-0 opacity-0 cursor-pointer" />
-              </div>
-            )}
-          </div>
-
-          {editBanner && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block mb-1">টাইটেল</label>
-                <input value={editBanner.title || ""} onChange={(e) => setEditBanner({ ...editBanner, title: e.target.value })}
-                  className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs outline-none focus:border-vision-blue/50" placeholder="হিরো ব্যানার" />
-              </div>
-              <div>
-                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block mb-1">ALT টেক্সট</label>
-                <input value={editBanner.alt || ""} onChange={(e) => setEditBanner({ ...editBanner, alt: e.target.value })}
-                  className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs outline-none focus:border-vision-blue/50" placeholder="Vision banner" />
-              </div>
-              <div>
-                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block mb-1">লিংক (optional)</label>
-                <input value={editBanner.link || ""} onChange={(e) => setEditBanner({ ...editBanner, link: e.target.value })}
-                  className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs outline-none focus:border-vision-blue/50" placeholder="https://..." />
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-center gap-3">
-            <label className="inline-flex items-center gap-2 px-4 py-2.5 border border-gray-200 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-50 hover:border-vision-blue/30 transition-all cursor-pointer">
-              <Image className="w-4 h-4" />
-              <span>{editBanner ? "ছবি পরিবর্তন" : "ছবি নির্বাচন"}</span>
-              <input type="file" accept="image/*" onChange={(e) => setFile(e.target.files[0])} className="hidden" />
-            </label>
-            {file && <span className="text-xs text-gray-500 truncate max-w-[200px]">{file.name}</span>}
-            {editBanner && (
-              <button onClick={() => setEditBanner(null)} className="text-xs text-gray-500 hover:text-red-500 underline">বাতিল</button>
-            )}
-          </div>
-
-          <div className="flex gap-3">
-            <button onClick={handleUpload} disabled={!file && !editBanner || uploading}
-              className="px-6 py-3 bg-gradient-to-r from-vision-blue to-vision-cyan text-white rounded-xl text-xs font-bold hover:shadow-lg disabled:opacity-50 transition-all">
-              {uploading ? (
-                <><RefreshCcw className="w-3.5 h-3.5 inline animate-spin mr-1.5" />আপলোড হচ্ছে...</>
-              ) : editBanner ? (
-                "ব্যানার আপডেট করুন"
-              ) : banners.length > 0 ? (
-                "নতুন ব্যানার যোগ করুন"
-              ) : (
-                "ব্যানার আপলোড করুন"
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
 export default Dashboard;

@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5002/api";
 
 const getAuthHeaders = () => {
   const token = localStorage.getItem("token");
@@ -66,7 +66,7 @@ export const getStockAlerts = async () => {
 // Categories
 export const getCategories = async () => {
   try {
-    const res = await fetch(`${API_URL}/categories`, {
+    const res = await fetch(`${API_URL}/categories/all`, {
       headers: { ...getAuthHeaders() },
     });
     if (!res.ok) throw new Error("Failed to fetch categories");

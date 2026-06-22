@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { categories as fallbackCategories } from "../data/data";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5002/api";
 
 export const useCategories = () => {
   const [apiCategories, setApiCategories] = useState([]);

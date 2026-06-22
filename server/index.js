@@ -16,6 +16,8 @@ import categoryRoutes from "./routes/categories.js";
 import bannerRoutes from "./routes/banner.js";
 import settingsRoutes from "./routes/settings.js";
 import couponRoutes from "./routes/coupons.js";
+import flashsaleRoutes from "./routes/flashsales.js";
+import contentRoutes from "./routes/content.js";
 import { connectDatabase } from "./config/database.js";
 
 const app = express();
@@ -24,7 +26,7 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 });
 
-const port = process.env.PORT || 5000;
+const port = 5002;
 const clientOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 
 app.use(cors({ origin: clientOrigin }));
@@ -53,8 +55,22 @@ const parseSpecs = (value) => {
     .filter(Boolean);
 };
 
+const parseBoolean = (value, fallback = false) => {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value === "boolean") return value;
+  return String(value).toLowerCase() === "true";
+};
+
 const normalizeProduct = (body, imageData = {}) => {
   const baseId = body.id || `${body.name || "product"}-${body.model || Date.now()}`;
+  const mergedImages = [
+    ...(Array.isArray(body.images) ? body.images : []),
+    ...(imageData.images || []),
+  ].filter(Boolean);
+  const mergedImagePublicIds = [
+    ...(Array.isArray(body.imagePublicIds) ? body.imagePublicIds : []),
+    ...(imageData.imagePublicIds || []),
+  ].filter(Boolean);
 
   return {
     id: slugify(baseId),
@@ -68,15 +84,20 @@ const normalizeProduct = (body, imageData = {}) => {
     color: body.color || "#0b3474",
     image: imageData.secure_url || body.image || "",
     imagePublicId: imageData.public_id || body.imagePublicId || "",
+    images: mergedImages,
+    imagePublicIds: mergedImagePublicIds,
     description: body.description || "",
     specs: parseSpecs(body.specs),
     stock: body.stock !== undefined ? Number(body.stock) : 10,
     lowStockThreshold: body.lowStockThreshold !== undefined ? Number(body.lowStockThreshold) : 5,
-    isActive: body.isActive !== undefined ? body.isActive : true,
+    isActive: parseBoolean(body.isActive, true),
+    featured: parseBoolean(body.featured, false),
+    isNewArrival: parseBoolean(body.isNewArrival, false),
+    isBestSeller: parseBoolean(body.isBestSeller, false),
   };
 };
 
-const uploadToCloudinary = (file) =>
+const uploadToCloudinary = (file, folder = "vision-products") =>
   new Promise((resolve, reject) => {
     if (!file) {
       resolve({});
@@ -85,7 +106,7 @@ const uploadToCloudinary = (file) =>
 
     const stream = cloudinary.uploader.upload_stream(
       {
-        folder: "vision-products",
+        folder,
         resource_type: "image",
       },
       (error, result) => {
@@ -96,6 +117,14 @@ const uploadToCloudinary = (file) =>
 
     stream.end(file.buffer);
   });
+
+const uploadManyToCloudinary = async (files = [], folder = "vision-products") => {
+  const uploaded = await Promise.all(files.map((file) => uploadToCloudinary(file, folder)));
+  return {
+    images: uploaded.map((item) => item.secure_url).filter(Boolean),
+    imagePublicIds: uploaded.map((item) => item.public_id).filter(Boolean),
+  };
+};
 
 app.get("/api/health", (_req, res) => {
   res.json({
@@ -184,30 +213,10 @@ app.post("/api/admin/login", async (req, res) => {
   try {
     const { username, password } = req.body;
     const loginId = username || req.body.email;
-    
-    // Demo mode: if no DB, still allow login with demo credentials
     if (mongoose.connection.readyState !== 1) {
-      if ((loginId === "superadmin" || loginId === "superadmin@gmail.com") && password === "admin123") {
-        const token = jwt.sign(
-          { id: "demo-id", email: "superadmin@gmail.com", username: "superadmin", role: "superadmin" },
-          process.env.JWT_SECRET || "fallback-secret",
-          { expiresIn: "7d" }
-        );
-        
-        return res.json({
-          token,
-          admin: {
-            id: "demo-id",
-            name: "কামাল হোসেন",
-            username: "superadmin",
-            email: "superadmin@gmail.com",
-            role: "superadmin",
-          },
-        });
-      } else {
-        return res.status(400).json({ message: "ভুল ব্যবহারকারীর নাম বা পাসওয়ার্ড!" });
-      }
+      return res.status(503).json({ message: "Database not connected. Please connect MongoDB and seed admin first." });
     }
+    
     
     // Real DB mode - schema.statics.findByCredentials ব্যবহার করে
     const admin = await Admin.findByCredentials(loginId);
@@ -386,9 +395,16 @@ app.post("/api/admin/seed", async (req, res) => {
       return res.status(500).json({ message: "Database not connected" });
     }
 
-    const existingAdmin = await Admin.findOne({ email: "superadmin@gmail.com" });
+    const existingAdmin = await Admin.findOne({
+      $or: [{ email: "superadmin@gmail.com" }, { username: "superadmin" }],
+    });
     if (existingAdmin) {
-      return res.status(400).json({ message: "Seed admin already exists" });
+      let changed = false;
+      if (!existingAdmin.username) { existingAdmin.username = "superadmin"; changed = true; }
+      if (existingAdmin.role !== "superadmin") { existingAdmin.role = "superadmin"; changed = true; }
+      if (!existingAdmin.isActive) { existingAdmin.isActive = true; changed = true; }
+      if (changed) await existingAdmin.save({ validateBeforeSave: false });
+      return res.json({ message: "Seed admin already exists", admin: existingAdmin.toJSON() });
     }
     
     const admin = await Admin.create({
@@ -434,14 +450,17 @@ app.get("/api/products/:id", async (req, res, next) => {
   }
 });
 
-app.post("/api/products", authMiddleware, upload.single("image"), async (req, res, next) => {
+app.post("/api/products", authMiddleware, upload.fields([{ name: "image", maxCount: 1 }, { name: "images", maxCount: 10 }]), async (req, res, next) => {
   try {
     let imageData = {};
-    if (req.file) {
-      imageData = await uploadToCloudinary(req.file);
+    const mainImage = req.files?.image?.[0];
+    const galleryImages = req.files?.images || [];
+    if (mainImage) {
+      imageData = await uploadToCloudinary(mainImage);
     }
+    const galleryData = await uploadManyToCloudinary(galleryImages);
     
-    const payload = normalizeProduct(req.body, imageData);
+    const payload = normalizeProduct(req.body, { ...imageData, ...galleryData });
     const product = mongoose.connection.readyState === 1
       ? await Product.create(payload)
       : payload;
@@ -451,7 +470,7 @@ app.post("/api/products", authMiddleware, upload.single("image"), async (req, re
   }
 });
 
-app.put("/api/products/:id", authMiddleware, upload.single("image"), async (req, res, next) => {
+app.put("/api/products/:id", authMiddleware, upload.fields([{ name: "image", maxCount: 1 }, { name: "images", maxCount: 10 }]), async (req, res, next) => {
   try {
     if (mongoose.connection.readyState !== 1) {
       return res.status(500).json({ message: "Database not connected" });
@@ -464,12 +483,15 @@ app.put("/api/products/:id", authMiddleware, upload.single("image"), async (req,
     }
 
     let imageData = {};
-    if (req.file) {
-      imageData = await uploadToCloudinary(req.file);
+    const mainImage = req.files?.image?.[0];
+    const galleryImages = req.files?.images || [];
+    if (mainImage) {
+      imageData = await uploadToCloudinary(mainImage);
       if (existing.imagePublicId) {
         await cloudinary.uploader.destroy(existing.imagePublicId);
       }
     }
+    const galleryData = await uploadManyToCloudinary(galleryImages);
 
     const payload = normalizeProduct(
       {
@@ -477,7 +499,10 @@ app.put("/api/products/:id", authMiddleware, upload.single("image"), async (req,
         ...req.body,
         id: req.params.id,
       },
-      imageData.secure_url ? imageData : { image: existing.image, imagePublicId: existing.imagePublicId }
+      {
+        ...(imageData.secure_url ? imageData : { secure_url: existing.image, public_id: existing.imagePublicId }),
+        ...galleryData,
+      }
     );
 
     const product = await Product.findOneAndUpdate({ id: req.params.id }, payload, { new: true });
@@ -502,6 +527,9 @@ app.delete("/api/products/:id", authMiddleware, async (req, res, next) => {
     if (product.imagePublicId) {
       await cloudinary.uploader.destroy(product.imagePublicId);
     }
+    if (Array.isArray(product.imagePublicIds)) {
+      await Promise.all(product.imagePublicIds.map((publicId) => cloudinary.uploader.destroy(publicId).catch(() => null)));
+    }
 
     res.json({ ok: true });
   } catch (error) {
@@ -521,6 +549,59 @@ app.use("/api/banners", bannerRoutes);
 app.use("/api/settings", settingsRoutes);
 // Coupon Routes
 app.use("/api/coupons", couponRoutes);
+// Flash Sale Routes
+app.use("/api/flashsales", flashsaleRoutes);
+// Content Routes (Blogs, Reviews)
+app.use("/api/content", contentRoutes);
+
+// Update settings update endpoint to handle file uploads
+import Settings from "./models/Settings.js";
+
+// GET /api/settings/:key
+app.get("/api/settings/:key", async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) return res.json({ key: req.params.key, value: {} });
+    const setting = await Settings.findOne({ key: req.params.key }).lean();
+    res.json(setting || { key: req.params.key, value: {} });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// PUT /api/settings/:key - with optional logo upload
+app.put("/api/settings/:key", upload.single("logo"), async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) return res.status(503).json({ message: "DB not connected" });
+    
+    let value = req.body.value;
+    if (typeof value === "string") {
+      try { value = JSON.parse(value); } catch (e) { /* keep as string */ }
+    }
+    
+    // If logo file uploaded
+    if (req.file) {
+      const imageData = await new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          { folder: "vision-settings", resource_type: "image" },
+          (error, result) => { if (error) reject(error); else resolve(result); }
+        );
+        stream.end(req.file.buffer);
+      });
+      if (imageData?.secure_url) {
+        value = { ...(typeof value === "object" ? value : {}), logo: imageData.secure_url, logoPublicId: imageData.public_id };
+      }
+    }
+    
+    const setting = await Settings.findOneAndUpdate(
+      { key: req.params.key },
+      { key: req.params.key, value },
+      { new: true, upsert: true }
+    );
+    res.json(setting);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
 
 app.use((error, _req, res, _next) => {
   console.error(error);
@@ -530,6 +611,33 @@ app.use((error, _req, res, _next) => {
   });
 });
 
+// Auto-seed admin if not exists
+const autoSeedAdmin = async () => {
+  try {
+    const existing = await Admin.findOne({
+      $or: [{ email: "superadmin@gmail.com" }, { username: "superadmin" }],
+    });
+    if (!existing) {
+      await Admin.create({
+        name: "কামাল হোসেন",
+        username: "superadmin",
+        email: "superadmin@gmail.com",
+        password: "admin123",
+        role: "superadmin",
+      });
+      console.log("✅ Superadmin auto-seeded: superadmin / admin123");
+    } else {
+      let changed = false;
+      if (!existing.username) { existing.username = "superadmin"; changed = true; }
+      if (existing.role !== "superadmin") { existing.role = "superadmin"; changed = true; }
+      if (changed) await existing.save({ validateBeforeSave: false });
+      console.log("✅ Superadmin already exists");
+    }
+  } catch (error) {
+    console.warn("⚠️ Auto-seed admin warning:", error.message);
+  }
+};
+
 const start = async () => {
   if (process.env.MONGODB_URI || process.env.MONGODB_DIRECT_URI) {
     console.log("🔗 Connecting to MongoDB...");
@@ -538,6 +646,9 @@ const start = async () => {
       await connectDatabase();
       console.log("✅ MongoDB connected successfully!");
       console.log("📊 Database name:", mongoose.connection.name);
+      
+      // Auto-seed admin on startup
+      await autoSeedAdmin();
     } catch (error) {
       console.warn("⚠️ MongoDB connection failed. Server running without DB.");
       console.warn("   Error:", error.name);

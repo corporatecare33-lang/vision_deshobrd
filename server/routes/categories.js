@@ -131,14 +131,24 @@ const uploadToCloudinary = (file, folder = "vision-categories") =>
     stream.end(file.buffer);
   });
 
+const parseSubcategories = (value) => {
+  if (Array.isArray(value)) return value;
+  if (!value) return [];
+  try {
+    return JSON.parse(value);
+  } catch {
+    return [];
+  }
+};
+
 // GET /api/categories
 router.get("/", async (req, res) => {
   try {
     if (mongoose.connection.readyState !== 1) {
-      return res.json(fallbackCategories);
+      return res.status(503).json({ message: "Database not connected" });
     }
     const cats = await Category.find({ isActive: true }).sort({ sortOrder: 1, createdAt: -1 }).lean();
-    res.json(cats.length > 0 ? cats : fallbackCategories);
+    res.json(cats);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -148,7 +158,7 @@ router.get("/", async (req, res) => {
 router.get("/all", async (req, res) => {
   try {
     if (mongoose.connection.readyState !== 1) {
-      return res.json(fallbackCategories);
+      return res.status(503).json({ message: "Database not connected" });
     }
     const cats = await Category.find().sort({ sortOrder: 1, createdAt: -1 }).lean();
     res.json(cats);
@@ -193,11 +203,11 @@ router.post("/", upload.single("image"), async (req, res) => {
       description: req.body.description || "",
       isActive: req.body.isActive !== "false",
       sortOrder: Number(req.body.sortOrder) || 0,
-      subcategories: req.body.subcategories ? JSON.parse(req.body.subcategories) : [],
+      subcategories: parseSubcategories(req.body.subcategories),
     };
 
     if (mongoose.connection.readyState !== 1) {
-      return res.json({ ...categoryData, _id: Date.now().toString() });
+      return res.status(503).json({ message: "Database not connected" });
     }
     const category = await Category.create(categoryData);
     res.status(201).json(category);
@@ -237,7 +247,7 @@ router.put("/:id", upload.single("image"), async (req, res) => {
     if (updateData.sortOrder !== undefined) updateData.sortOrder = Number(updateData.sortOrder);
 
     if (mongoose.connection.readyState !== 1) {
-      return res.json({ _id: req.params.id, ...updateData });
+      return res.status(503).json({ message: "Database not connected" });
     }
     const cat = await Category.findByIdAndUpdate(req.params.id, updateData, { new: true, runValidators: true });
     if (!cat) return res.status(404).json({ message: "ক্যাটাগরি পাওয়া যায়নি" });

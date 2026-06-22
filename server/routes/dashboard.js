@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import Order from "../models/Order.js";
 import Admin from "../models/Admin.js";
 import Page from "../models/Page.js";
+import Product from "../models/Product.js";
 
 const router = express.Router();
 
@@ -13,22 +14,24 @@ router.get("/stats", async (req, res) => {
   try {
     if (mongoose.connection.readyState !== 1) {
       return res.json({
-        totalOrders: 321,
-        totalSales: 234490,
-        totalCustomers: 319,
-        totalProducts: 61,
-        pendingOrders: 1,
+        totalOrders: 0,
+        totalSales: 0,
+        totalCustomers: 0,
+        totalProducts: 0,
+        pendingOrders: 0,
         completedOrders: 0,
-        inCourier: 284,
-        cancelledOrders: 28,
-        monthlyRevenue: 85420,
-        revenueGrowth: 23.8,
-        ordersGrowth: 12.5,
-        customersGrowth: 5.7,
-        salesGrowth: 8.2,
-        productsGrowth: -2.1,
+        inCourier: 0,
+        cancelledOrders: 0,
+        monthlyRevenue: 0,
+        revenueGrowth: 0,
+        ordersGrowth: 0,
+        customersGrowth: 0,
+        salesGrowth: 0,
+        productsGrowth: 0,
         recentOrders: [],
         recentProducts: [],
+        inventoryAlerts: [],
+        topSellingProducts: [],
       });
     }
 
@@ -37,6 +40,7 @@ router.get("/stats", async (req, res) => {
     const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 
     const totalOrders = await Order.countDocuments();
+    const totalProducts = await Product.countDocuments();
     const totalCustomers = await Order.distinct("customer.phone").then((r) => r.length);
     const totalSalesAgg = await Order.aggregate([
       { $group: { _id: null, total: { $sum: "$totalAmount" } } },
@@ -61,7 +65,7 @@ router.get("/stats", async (req, res) => {
       { $group: { _id: null, total: { $sum: "$totalAmount" } } },
     ]);
     const lastMonthRevenue = lastMonthAgg[0]?.total || 0;
-    const revenueGrowth = lastMonthRevenue > 0 ? ((monthlyRevenue - lastMonthRevenue) / lastMonthRevenue) * 100 : 23.8;
+    const revenueGrowth = lastMonthRevenue > 0 ? ((monthlyRevenue - lastMonthRevenue) / lastMonthRevenue) * 100 : 0;
 
     // Monthly sales data for chart
     const monthlySalesData = await Order.aggregate([
@@ -83,6 +87,29 @@ router.get("/stats", async (req, res) => {
       .limit(5)
       .lean();
 
+    const inventoryAlerts = await Product.find({
+      $expr: { $lte: ["$stock", "$lowStockThreshold"] },
+    })
+      .sort({ stock: 1, updatedAt: -1 })
+      .limit(8)
+      .lean();
+
+    const topSellingProducts = await Order.aggregate([
+      { $unwind: "$items" },
+      { $match: { orderStatus: { $ne: "cancelled" } } },
+      {
+        $group: {
+          _id: "$items.productId",
+          name: { $first: "$items.name" },
+          sales: { $sum: "$items.quantity" },
+          revenue: { $sum: { $multiply: ["$items.price", "$items.quantity"] } },
+          price: { $last: "$items.price" },
+        },
+      },
+      { $sort: { sales: -1, revenue: -1 } },
+      { $limit: 5 },
+    ]);
+
     // Fraud suspected orders
     const fraudOrders = await Order.countDocuments({ isFraudSuspected: true });
 
@@ -90,17 +117,17 @@ router.get("/stats", async (req, res) => {
       totalOrders,
       totalSales,
       totalCustomers,
-      totalProducts: 61,
+      totalProducts,
       pendingOrders,
       completedOrders,
       inCourier,
       cancelledOrders,
       monthlyRevenue,
       revenueGrowth,
-      ordersGrowth: 12.5,
-      customersGrowth: 5.7,
-      salesGrowth: 8.2,
-      productsGrowth: -2.1,
+      ordersGrowth: 0,
+      customersGrowth: 0,
+      salesGrowth: 0,
+      productsGrowth: 0,
       monthlySalesData,
       recentOrders: recentOrders.map((o) => ({
         _id: o._id,
@@ -112,7 +139,16 @@ router.get("/stats", async (req, res) => {
         createdAt: o.createdAt,
       })),
       fraudOrders,
-      recentProducts: [],
+      recentProducts: await Product.find().sort({ createdAt: -1 }).limit(5).lean(),
+      inventoryAlerts: inventoryAlerts.map((p) => ({
+        _id: p._id,
+        id: p.id,
+        name: p.name,
+        stock: p.stock,
+        lowStockThreshold: p.lowStockThreshold,
+        status: p.stock <= 0 ? "out" : "low",
+      })),
+      topSellingProducts,
     });
   } catch (error) {
     res.status(500).json({ message: error.message });

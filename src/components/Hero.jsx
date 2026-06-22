@@ -6,7 +6,7 @@ import "swiper/css/effect-fade";
 import "swiper/css/pagination";
 import { assetPath } from "../data/data";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5002/api";
 
 const Hero = () => {
   const [slides, setSlides] = useState([]);
